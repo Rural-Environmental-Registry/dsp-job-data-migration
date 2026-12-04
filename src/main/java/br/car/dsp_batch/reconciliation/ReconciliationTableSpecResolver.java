@@ -2,6 +2,7 @@ package br.car.dsp_batch.reconciliation;
 
 import br.car.dsp_batch.batch.config.JobTableConfig;
 import br.car.dsp_batch.batch.config.JobTableConfigValidator;
+import br.car.dsp_batch.batch.partitioner.SourcePrimaryKeyCatalog;
 import br.car.dsp_batch.sync.WatermarkTableSpec;
 import br.car.dsp_batch.sync.WatermarkTableSpecs;
 import br.car.dsp_batch.temporal.BatchTemporalProperties;
@@ -34,6 +35,14 @@ public class ReconciliationTableSpecResolver {
                 batchTemporalProperties.resolvePolicy(
                         tableConfig.getSourceTimezone(),
                         "batch.*.source-timezone for " + tableConfig.getSourceTable()));
-        return WatermarkTableSpecs.fromJobTableConfig(tableConfig, temporalColumns);
+        String sourcePkUdt = requireSourcePkUdt(
+                new JdbcTemplate(sourceDataSource),
+                tableConfig.getSourceTable(),
+                tableConfig.getPrimaryKey());
+        return WatermarkTableSpecs.fromJobTableConfig(tableConfig, temporalColumns, sourcePkUdt);
+    }
+
+    static String requireSourcePkUdt(JdbcTemplate jdbc, String qualifiedTable, String column) {
+        return SourcePrimaryKeyCatalog.requireSourcePkUdt(jdbc, qualifiedTable, column);
     }
 }

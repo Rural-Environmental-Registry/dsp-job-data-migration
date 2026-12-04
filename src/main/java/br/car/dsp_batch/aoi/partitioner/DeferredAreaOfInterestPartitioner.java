@@ -2,10 +2,13 @@ package br.car.dsp_batch.aoi.partitioner;
 
 import br.car.dsp_batch.aoi.metadata.AreaOfInterestMetadataRegistry;
 import br.car.dsp_batch.aoi.metadata.AreaOfInterestTableMetadata;
+import br.car.dsp_batch.batch.partitioner.ColumnRangePartitioner;
+import br.car.dsp_batch.batch.partitioner.SourcePrimaryKeyCatalog;
 import br.car.dsp_batch.sync.SyncStateRepository;
 import br.car.dsp_batch.sync.WatermarkPartitionSupport;
 import org.springframework.batch.core.partition.support.Partitioner;
 import org.springframework.batch.item.ExecutionContext;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.sql.DataSource;
 import java.util.Map;
@@ -13,6 +16,7 @@ import java.util.Map;
 /**
  * Creates range partitions after AOI setup, applying the same watermark filter as the reader.
  */
+@Slf4j
 public class DeferredAreaOfInterestPartitioner implements Partitioner {
 
     private final AreaOfInterestMetadataRegistry registry;
@@ -40,11 +44,18 @@ public class DeferredAreaOfInterestPartitioner implements Partitioner {
                 metadata.updatedAtColumn(),
                 watermark
         );
+        String pkUdt = SourcePrimaryKeyCatalog.primaryKeyUdtFromColumns(
+                metadata.columns(), metadata.primaryKeyColumn());
+        log.debug("AOI partition metadata: syncKey={}, table={}, pk={}, udt={}, gridSize={}, where={}",
+                syncKey, metadata.qualifiedSourceTable(), metadata.primaryKeyColumn(), pkUdt,
+                gridSize, whereClause);
         Partitioner delegate = WatermarkPartitionSupport.columnRangePartitioner(
                 sourceDataSource,
                 metadata.qualifiedSourceTable(),
                 metadata.primaryKeyColumn(),
-                whereClause
+                whereClause,
+                pkUdt,
+                ColumnRangePartitioner.RangeBoundaryStyle.EXCLUSIVE_MAX
         );
         return new AreaOfInterestPartitioner(delegate, syncKey).partition(gridSize);
     }

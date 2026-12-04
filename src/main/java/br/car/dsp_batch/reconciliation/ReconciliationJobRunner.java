@@ -1,6 +1,9 @@
 package br.car.dsp_batch.reconciliation;
 
+import br.car.dsp_batch.aoi.config.AreaOfInterestConfig;
+import br.car.dsp_batch.aoi.introspection.AreaOfInterestIntrospectionService;
 import br.car.dsp_batch.aoi.metadata.AreaOfInterestMetadataRegistry;
+import br.car.dsp_batch.sync.SyncKeys;
 import br.car.dsp_batch.batch.config.JobTableConfig;
 import br.car.dsp_batch.layer.config.LayerConfig;
 import br.car.dsp_batch.layer.config.LayersProperties;
@@ -16,6 +19,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -45,12 +49,17 @@ public class ReconciliationJobRunner implements CommandLineRunner {
     private final LayerReconciliationJobFactory layerReconciliationJobFactory;
     private final LayersProperties layersProperties;
     private final AreaOfInterestMetadataRegistry areaOfInterestMetadataRegistry;
+    private final AreaOfInterestIntrospectionService areaOfInterestIntrospectionService;
+    private final AreaOfInterestConfig areaOfInterestConfig;
     private final JobTableConfig adminUnitLevel1TableConfig;
     private final JobTableConfig adminUnitLevel2TableConfig;
     private final JobTableConfig adminUnitLevel3TableConfig;
 
     @Value("${execution-jobs.reconciliation-jobs:false}")
     private boolean runReconciliationJobs;
+
+    @Value("${execution-jobs.reconciliation-skip-admin-units:false}")
+    private boolean skipAdminUnitReconciliation;
 
     public ReconciliationJobRunner(
             JobLauncher jobLauncher,
@@ -64,6 +73,8 @@ public class ReconciliationJobRunner implements CommandLineRunner {
             LayerReconciliationJobFactory layerReconciliationJobFactory,
             LayersProperties layersProperties,
             AreaOfInterestMetadataRegistry areaOfInterestMetadataRegistry,
+            AreaOfInterestIntrospectionService areaOfInterestIntrospectionService,
+            AreaOfInterestConfig areaOfInterestConfig,
             @Qualifier("adminUnitLevel1TableConfig") JobTableConfig adminUnitLevel1TableConfig,
             @Qualifier("adminUnitLevel2TableConfig") JobTableConfig adminUnitLevel2TableConfig,
             @Qualifier("adminUnitLevel3TableConfig") JobTableConfig adminUnitLevel3TableConfig) {
@@ -78,6 +89,8 @@ public class ReconciliationJobRunner implements CommandLineRunner {
         this.layerReconciliationJobFactory = layerReconciliationJobFactory;
         this.layersProperties = layersProperties;
         this.areaOfInterestMetadataRegistry = areaOfInterestMetadataRegistry;
+        this.areaOfInterestIntrospectionService = areaOfInterestIntrospectionService;
+        this.areaOfInterestConfig = areaOfInterestConfig;
         this.adminUnitLevel1TableConfig = adminUnitLevel1TableConfig;
         this.adminUnitLevel2TableConfig = adminUnitLevel2TableConfig;
         this.adminUnitLevel3TableConfig = adminUnitLevel3TableConfig;
@@ -91,9 +104,13 @@ public class ReconciliationJobRunner implements CommandLineRunner {
         }
 
         log.info("Starting orphan reconciliation jobs (L1 → L2 → L3 → AOI → layers)");
-        runAdminUnitJob(ADMIN_UNIT_LEVEL_1_RECONCILIATION_JOB, "adminUnitLevel1", adminUnitLevel1TableConfig);
-        runAdminUnitJob(ADMIN_UNIT_LEVEL_2_RECONCILIATION_JOB, "adminUnitLevel2", adminUnitLevel2TableConfig);
-        runAdminUnitJob(ADMIN_UNIT_LEVEL_3_RECONCILIATION_JOB, "adminUnitLevel3", adminUnitLevel3TableConfig);
+        if (skipAdminUnitReconciliation) {
+            log.info("Skipping L1–L3 reconciliation (execution-jobs.reconciliation-skip-admin-units=true)");
+        } else {
+            runAdminUnitJob(ADMIN_UNIT_LEVEL_1_RECONCILIATION_JOB, "adminUnitLevel1", adminUnitLevel1TableConfig);
+            runAdminUnitJob(ADMIN_UNIT_LEVEL_2_RECONCILIATION_JOB, "adminUnitLevel2", adminUnitLevel2TableConfig);
+            runAdminUnitJob(ADMIN_UNIT_LEVEL_3_RECONCILIATION_JOB, "adminUnitLevel3", adminUnitLevel3TableConfig);
+        }
         runAreaOfInterestJob();
         runLayerJobs();
     }
@@ -113,8 +130,13 @@ public class ReconciliationJobRunner implements CommandLineRunner {
     }
 
     private void runAreaOfInterestJob() throws Exception {
-        var metadata = areaOfInterestMetadataRegistry.getRequired(
-                br.car.dsp_batch.sync.SyncKeys.AREA_OF_INTEREST);
+        if (areaOfInterestMetadataRegistry.get(SyncKeys.AREA_OF_INTEREST) == null) {
+            log.info("AOI metadata not in registry; introspecting source for reconciliation-only run");
+            var metadata = areaOfInterestIntrospectionService.introspect(
+                    new JdbcTemplate(sourceDataSource), areaOfInterestConfig);
+            areaOfInterestMetadataRegistry.put(SyncKeys.AREA_OF_INTEREST, metadata);
+        }
+        var metadata = areaOfInterestMetadataRegistry.getRequired(SyncKeys.AREA_OF_INTEREST);
         WatermarkTableSpec spec = WatermarkTableSpecs.fromAreaOfInterestMetadata(metadata);
         Job job = jobFactory.buildJob(
                 jobRepository,

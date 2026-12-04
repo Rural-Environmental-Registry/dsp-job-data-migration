@@ -1,168 +1,186 @@
-# Demo YAML: import source_geo_import_db -> target_geo_import_db (3 levels).
-# Hierarchy: continent (L1) -> country (L2) -> admin_division (L3).
-# Copy or merge into application.yaml for local import tests.
+# Generic application.yaml template — edit application.yaml with your adopter source and ETL mapping.
+# Generated from adopter-config.yaml by ./config.sh.
+# Strings are quoted. Numbers, booleans and null are not.
+
 spring:
   application:
-    name: dsp-batch
+    name: "dsp-batch"
+  main:
+    web-application-type: "none"
   datasource:
     batch:
-      url: jdbc:postgresql://localhost:5432/target_geo_db?currentSchema=data_migration
-      username: target_user
-      password: target_user
-      driver-class-name: org.postgresql.Driver
+      url: "jdbc:postgresql://${DSP_BATCH_DB_HOST:localhost}:${DSP_BATCH_DB_PORT:20657}/${DSP_DB_NAME:dsp-db}?currentSchema=data_migration"
+      username: "${DSP_BATCH_DB_USER:dsp}"
+      password: "${DSP_BATCH_DB_PASSWORD:dsp}"
+      driver-class-name: "org.postgresql.Driver"
       hikari:
         maximum-pool-size: 10
         minimum-idle: 2
-        pool-name: batch-pool
-        connection-test-query: SELECT 1
+        pool-name: "batch-pool"
+        connection-test-query: "SELECT 1"
     source:
-      url: jdbc:postgresql://localhost:5432/source_geo_import_db
-      username: source_user
-      password: source_user
-      driver-class-name: org.postgresql.Driver
+      # Bancos de teste locais; variáveis de ambiente podem sobrescrever os defaults.
+      url: "${DSP_SOURCE_JDBC_URL:jdbc:postgresql://localhost:5435/japan_gis}"
+      username: "${DSP_SOURCE_DB_USER:gis}"
+      password: "${DSP_SOURCE_DB_PASSWORD:gis}"
+      driver-class-name: "org.postgresql.Driver"
       hikari:
         maximum-pool-size: 20
         minimum-idle: 5
-        pool-name: source-pool
+        pool-name: "source-pool"
     target:
-      url: jdbc:postgresql://localhost:5432/target_geo_db
-      username: target_user
-      password: target_user
-      driver-class-name: org.postgresql.Driver
+      url: "jdbc:postgresql://${DSP_TARGET_DB_HOST:localhost}:${DSP_TARGET_DB_PORT:20657}/${DSP_DB_NAME:dsp-db}"
+      username: "${DSP_TARGET_DB_USER:dsp}"
+      password: "${DSP_TARGET_DB_PASSWORD:dsp}"
+      driver-class-name: "org.postgresql.Driver"
       hikari:
         maximum-pool-size: 20
         minimum-idle: 5
-        pool-name: target-pool
+        pool-name: "target-pool"
     geo-target:
-      url: jdbc:postgresql://localhost:20656/dsp-geoserver-exhibition-db
-      username: dsp_geo
-      password: dsp_geo
-      driver-class-name: org.postgresql.Driver
+      url: "jdbc:postgresql://${DSP_GEO_TARGET_DB_HOST:localhost}:${DSP_GEO_TARGET_DB_PORT:20658}/${DSP_GEOSERVER_DB_NAME:dsp-geoserver-db}"
+      username: "${DSP_GEO_TARGET_DB_USER:dsp_geo}"
+      password: "${DSP_GEO_TARGET_DB_PASSWORD:dsp_geo}"
+      driver-class-name: "org.postgresql.Driver"
       hikari:
         maximum-pool-size: 20
         minimum-idle: 5
-        pool-name: geo-target-pool
+        pool-name: "geo-target-pool"
   batch:
     job:
       enabled: false
     jdbc:
-      initialize-schema: never
+      initialize-schema: "never"
 
 server:
   port: 8086
 
 batch:
-  source-timezone: America/Sao_Paulo
-  reconciliation:
-    batch-size: 5000
-    delete-batch-size: 1000
-    grid-size: 4
-    thread-pool-size: 4
-    skip-when-target-empty: true
+  # Product default for TIMESTAMP/DATE watermark columns without offset.
+  # Ignored when the source column is timestamptz. Override only when naive
+  # timestamps are stored in another zone (e.g. America/Santiago).
+  source-timezone: "Europe/Lisbon"
   admin-unit:
+    # Adopter territorial hierarchy: L1 → L2 → L3 (parent_id links to the parent level)
     level-1:
-      source-table: source_admin_units.source_l1_continents
-      target-table: target_admin_units.target_l1_continent
-      primary-key: source_continent_pk
-      name-column: source_continent_name
-      geometry-column: source_continent_geom
-      creation-date-column: source_created_at
-      updated-at-column: source_updated_at
+      # País (Japão).
+      source-table: "public.japan_country_l1"
+      target-table: "dsp.territory_level_1"
+      primary-key: "osm_id"
+      geometry-column: "geom"
+      creation-date-column: "created_at"
+      updated-at-column: "updated_at"
       where-clause: "1=1"
       persist-columns:
-        - source_continent_pk
-        - source_continent_name
-        - source_created_at
-        - source_updated_at
+        - "osm_id"
+        - "created_at"
+        - "name"
+        - "updated_at"
       column-mapping:
-        source_continent_pk: target_continent_id
-        source_continent_name: target_continent_label
-        source_continent_geom: target_continent_geometry
-        source_created_at: target_created_at
-        source_updated_at: target_updated_at
-      layer-name: source-continents-geoserver-layer
+        "osm_id": "id"
+        "name": "name"
+        "geom": "geom"
+        "created_at": "created_at"
+        "updated_at": "updated_at"
+      layer-name: "territory-level-1"
       srid: 4326
-      # sync-key default: admin_unit_level_1
     level-2:
-      source-table: source_admin_units.source_l2_countries
-      target-table: target_admin_units.target_l2_country
-      primary-key: source_country_pk
-      name-column: source_country_name
-      partition-column: source_continent_fk
-      geometry-column: source_country_geom
-      creation-date-column: source_created_at
-      updated-at-column: source_updated_at
+      source-table: "public.japan_prefecture_l2"
+      target-table: "dsp.territory_level_2"
+      primary-key: "osm_id"
+      partition-column: "parent_id"
+      geometry-column: "geom"
+      creation-date-column: "created_at"
+      updated-at-column: "updated_at"
       where-clause: "1=1"
       persist-columns:
-        - source_country_pk
-        - source_country_name
-        - source_continent_fk
-        - source_created_at
-        - source_updated_at
+        - "osm_id"
+        - "created_at"
+        - "name"
+        - "parent_id"
+        - "updated_at"
       column-mapping:
-        source_country_pk: target_country_id
-        source_country_name: target_country_label
-        source_continent_fk: target_continent_ref
-        source_country_geom: target_country_geometry
-        source_created_at: target_created_at
-        source_updated_at: target_updated_at
-      layer-name: source-countries-geoserver-layer
+        "osm_id": "id"
+        "name": "name"
+        "parent_id": "parent_id"
+        "geom": "geom"
+        "created_at": "created_at"
+        "updated_at": "updated_at"
+      layer-name: "territory-level-2"
       srid: 4326
-      # sync-key default: admin_unit_level_2
     level-3:
-      source-table: source_admin_units.source_l3_admin_areas
-      target-table: target_admin_units.target_l3_admin_division
-      primary-key: source_area_pk
-      partition-column: source_country_fk
-      name-column: source_area_name
-      geometry-column: source_area_geom
-      creation-date-column: source_created_at
-      updated-at-column: source_updated_at
+      source-table: "public.japan_municipality_l3"
+      target-table: "dsp.territory_level_3"
+      primary-key: "osm_id"
+      partition-column: "parent_id"
+      geometry-column: "geom"
+      creation-date-column: "created_at"
+      updated-at-column: "updated_at"
       where-clause: "1=1"
       persist-columns:
-        - source_area_pk
-        - source_area_name
-        - source_country_fk
-        - source_created_at
-        - source_updated_at
+        - "osm_id"
+        - "created_at"
+        - "name"
+        - "parent_id"
+        - "updated_at"
       column-mapping:
-        source_area_pk: target_division_id
-        source_area_name: target_division_label
-        source_country_fk: target_country_ref
-        source_area_geom: target_division_geometry
-        source_created_at: target_created_at
-        source_updated_at: target_updated_at
-      layer-name: source-admin-areas-geoserver-layer
+        "osm_id": "id"
+        "name": "name"
+        "parent_id": "parent_id"
+        "geom": "geom"
+        "created_at": "created_at"
+        "updated_at": "updated_at"
+      layer-name: "territory-level-3"
       srid: 4326
-      # sync-key default: admin_unit_level_3
   area-of-interest:
-    source-table: source_properties.source_property
-    target-table: target_properties.target_property
-    primary-key: source_pk
-    creation-date-column: source_created_at
-    updated-at-column: source_updated_at
-    territory-level-3-column: source_territory_level_3_fk
-    total-area-column: source_area
-    geometry-column: source_geom
+    # Job creates dsp.area_of_interest on dsp-db and geo-target (canonical
+    # columns + optional extras). Canonical source columns map to fixed names:
+    #   primary-key → id
+    #   creation-date-column → registration_date
+    #   updated-at-column → updated_at
+    #   commune-id-column → territory_level_3_id
+    #   geometry-column → geom
+    # persist-columns: extras only (same name on both destinations).
+    # AOI area and theme KPI values are calculated by the KPI migration job
+    # (see kpis below), not read from source columns.
+    # Details-panel fields stay in installation-config.json, not in this YAML.
+    source-table: "public.japan_buildings"
+    target-table: "dsp.area_of_interest"
+    primary-key: "osm_id"
+    creation-date-column: "created_at"
+    updated-at-column: "updated_at"
+    commune-id-column: "area_of_interest_id"
+    territory-level-3-column: "area_of_interest_id"
+    geometry-column: "geom"
     where-clause: "1=1"
-    # additional-columns:
-    #   - source_optional_attr
-    layer-name: source-properties-geoserver-layer
+    additional-columns: []
+    layer-name: "area-of-interest"
     srid: 4326
-    # sync-key default: area_of_interest
+  # layers:
+  #   - source-table: "conservation.mixed_geometries"
+  #     primary-key: "feature_id"
+  #     area-of-interest-id-column: "conservation_unit_id"
+  #     creation-date-column: "<source_created_at>"
+  #     updated-at-column: "updated_at"
+  #     label-column: "name"
+  #     geometry-column: "boundary"
+  #     layer-name: "mixed_geometries"
+  #     srid: 4326
+  #     where-clause: "1=1"
+  layers: []
 
-  layers:
-    - source-table: source_layers.<table_name>
-      primary-key: source_pk
-      area-of-interest-id-column: source_aoi_fk
-      creation-date-column: source_created_at
-      updated-at-column: source_updated_at
-      label-column: source_name
-      geometry-column: source_geom
-      # srid: 4326
-      # additional-columns:
-      #   - codigo
-      #   - area_ha
+# Theme KPI mappings: generated from installation.kpis in adopter-config.yaml.
+# Each theme links a generic layer (etl.layers[].layer_name) to a KPI slot.
+kpis:
+  theme-count: 0
+  area-unit-of-measurement: "m²"
+  themes: []
+  # Example (filled by ./config.sh):
+  # themes:
+  #   - slot: 1
+  #     layer-name: "consolidated_area"
+  #     unit-of-measurement: "ha"
+  #     label: "Consolidated area"
 
 parallelization:
   jobs:
@@ -186,7 +204,7 @@ parallelization:
       queue-capacity: 100
     areaOfInterestGeoserverJob:
       enabled: true
-      thread-pool-size: 1
+      thread-pool-size: 8
       chunk-size: 100
       page-size: 1000
       queue-capacity: 100
@@ -195,10 +213,10 @@ execution-jobs:
   admin-unit-level-1-geoserver-job: true
   admin-unit-level-2-geoserver-job: true
   admin-unit-level-3-geoserver-job: true
-  area-of-interest-geoserver-job: true
-  layer-jobs: true
-  reconciliation-jobs: false
+  area-of-interest-geoserver-job: false
+  layer-jobs: false
+  kpi-job: false
 
 logging:
   level:
-    br.car.dsp_batch: INFO
+    br.car.dsp_batch: "DEBUG"

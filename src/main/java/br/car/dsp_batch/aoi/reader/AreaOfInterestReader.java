@@ -2,6 +2,7 @@ package br.car.dsp_batch.aoi.reader;
 
 import br.car.dsp_batch.aoi.metadata.AreaOfInterestTableMetadata;
 import br.car.dsp_batch.batch.reader.AbstractPartitionedPagingItemReader;
+import br.car.dsp_batch.batch.reader.SemiOpenPkRange;
 import br.car.dsp_batch.geometry.GeometrySql;
 import br.car.dsp_batch.layer.dto.LayerFeatureRecord;
 import br.car.dsp_batch.layer.metadata.ColumnMetadata;
@@ -21,28 +22,33 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Paging reader for AOI records driven by introspected metadata.
  */
+@Slf4j
 public class AreaOfInterestReader extends AbstractPartitionedPagingItemReader<LayerFeatureRecord> {
 
     public AreaOfInterestReader(DataSource dataSource,
-                                Long minId,
-                                Long maxId,
+                                SemiOpenPkRange partitionRange,
                                 int pageSize,
                                 AreaOfInterestTableMetadata metadata,
                                 Instant watermark,
                                 String readerName) {
-        super(dataSource, minId, maxId, pageSize);
+        super(dataSource, partitionRange, pageSize);
         this.setName(readerName);
-        boolean useIdRange = minId != null && maxId != null;
-        this.setQueryProvider(createQueryProvider(metadata, useIdRange, watermark));
+        boolean hasMin = partitionRange.hasMin();
+        boolean hasMax = partitionRange.hasMax();
+        log.debug("AOI reader PK range: table={}, pk={}, range={}, lowerInclusive=true, upperExclusive=true",
+                metadata.qualifiedSourceTable(), metadata.primaryKeyColumn(), partitionRange);
+        this.setQueryProvider(createQueryProvider(metadata, hasMin, hasMax, watermark));
         this.setRowMapper(new AreaOfInterestRowMapper(metadata));
     }
 
     private PagingQueryProvider createQueryProvider(AreaOfInterestTableMetadata metadata,
-                                                    boolean useIdRange,
+                                                    boolean hasMin,
+                                                    boolean hasMax,
                                                     Instant watermark) {
         String partitionColumn = metadata.primaryKeyColumn();
         String geom = metadata.geometryColumn();
@@ -59,8 +65,8 @@ public class AreaOfInterestReader extends AbstractPartitionedPagingItemReader<La
         PostgresPagingQueryProvider queryProvider = new PostgresPagingQueryProvider();
         queryProvider.setSelectClause(
                 "SELECT " + selectColumns
-                        + ", " + GeometrySql.asGeoJsonText2d(transformedGeom)
-                        + " AS geometry_geo_json"
+                        + ", " + GeometrySql.asEwkb2d(transformedGeom)
+                        + " AS geometry_ewkb"
         );
         queryProvider.setFromClause("FROM " + metadata.qualifiedSourceTable());
 
@@ -84,11 +90,7 @@ public class AreaOfInterestReader extends AbstractPartitionedPagingItemReader<La
             where.append(" AND ").append(changeFilter);
         }
 
-        if (useIdRange) {
-            String numericPartitionColumn = "CAST(" + partitionColumn + " AS BIGINT)";
-            where.append(" AND ").append(numericPartitionColumn).append(" >= :minId")
-                    .append(" AND ").append(numericPartitionColumn).append(" <= :maxId");
-        }
+        appendSemiOpenPkFilter(where, partitionColumn, hasMin, hasMax);
 
         queryProvider.setWhereClause(where.toString());
 
@@ -116,7 +118,7 @@ public class AreaOfInterestReader extends AbstractPartitionedPagingItemReader<La
         public LayerFeatureRecord mapRow(ResultSet rs, int rowNum) throws SQLException {
             LayerFeatureRecord record = new LayerFeatureRecord();
             record.setId(rs.getObject(metadata.primaryKeyColumn()));
-            record.setGeometryGeoJson(rs.getString("geometry_geo_json"));
+            record.setGeometryEwkb(rs.getBytes("geometry_ewkb"));
 
             for (String column : metadata.sourceNonGeometryColumnNames()) {
                 String udt = udtByColumn.get(column);

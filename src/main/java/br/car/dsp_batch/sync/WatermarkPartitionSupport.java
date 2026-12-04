@@ -1,7 +1,7 @@
 package br.car.dsp_batch.sync;
 
+import br.car.dsp_batch.batch.partitioner.ColumnRangePartitioner;
 import br.car.dsp_batch.temporal.WatermarkColumnSpec;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
 import java.time.Instant;
@@ -25,16 +25,20 @@ public final class WatermarkPartitionSupport {
         );
     }
 
-    public static br.car.dsp_batch.batch.partitioner.ColumnRangePartitioner columnRangePartitioner(
+    public static ColumnRangePartitioner columnRangePartitioner(
             DataSource sourceDataSource,
             String sourceTable,
             String partitionColumn,
-            String whereClause) {
-        return new br.car.dsp_batch.batch.partitioner.ColumnRangePartitioner(
+            String whereClause,
+            String primaryKeyUdtName,
+            ColumnRangePartitioner.RangeBoundaryStyle boundaryStyle) {
+        return new ColumnRangePartitioner(
                 sourceDataSource,
                 sourceTable,
                 partitionColumn,
-                whereClause
+                whereClause,
+                primaryKeyUdtName,
+                boundaryStyle
         );
     }
 }

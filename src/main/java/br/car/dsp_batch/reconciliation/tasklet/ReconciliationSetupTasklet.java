@@ -1,7 +1,7 @@
 package br.car.dsp_batch.reconciliation.tasklet;
 
-import br.car.dsp_batch.geometry.GeometrySql;
 import br.car.dsp_batch.reconciliation.ReconciliationProperties;
+import br.car.dsp_batch.sync.CycleAffectedExtent;
 import br.car.dsp_batch.sync.ReconciliationContextKeys;
 import br.car.dsp_batch.sync.WatermarkContextKeys;
 import br.car.dsp_batch.sync.WatermarkTableSpec;
@@ -21,13 +21,16 @@ public class ReconciliationSetupTasklet implements Tasklet {
     private final JdbcTemplate geoTargetJdbc;
     private final WatermarkTableSpec spec;
     private final ReconciliationProperties properties;
+    private final CycleAffectedExtent cycleAffectedExtent;
 
     public ReconciliationSetupTasklet(JdbcTemplate geoTargetJdbc,
                                       WatermarkTableSpec spec,
-                                      ReconciliationProperties properties) {
+                                      ReconciliationProperties properties,
+                                      CycleAffectedExtent cycleAffectedExtent) {
         this.geoTargetJdbc = geoTargetJdbc;
         this.spec = spec;
         this.properties = properties;
+        this.cycleAffectedExtent = cycleAffectedExtent;
     }
 
     @Override
@@ -47,9 +50,14 @@ public class ReconciliationSetupTasklet implements Tasklet {
         if (spec.layerName() != null) {
             jobContext.putString(WatermarkContextKeys.LAYER_NAME, spec.layerName());
         }
+        // Reconciliation is a later job; the delta extent lives on this process.
+        String deltaExtent = cycleAffectedExtent.get(spec.syncKey());
+        if (deltaExtent != null && !deltaExtent.isBlank()) {
+            jobContext.putString(WatermarkContextKeys.AFFECTED_EXTENT, deltaExtent);
+        }
 
         long rowCount = countGeoTargetRows();
-        log.info("Reconciliation setup for syncKey={} geo-target rows with valid geom={}",
+        log.info("Reconciliation setup for syncKey={} geo-target rows={}",
                 spec.syncKey(), rowCount);
 
         boolean targetEmpty = rowCount == 0;
@@ -61,13 +69,8 @@ public class ReconciliationSetupTasklet implements Tasklet {
     }
 
     private long countGeoTargetRows() {
-        String geom = spec.geoTargetGeometryColumn();
-        String validGeom = GeometrySql.validNonEmptyPredicate(geom);
-        String sql = String.format(
-                "SELECT COUNT(*) FROM %s WHERE %s",
-                spec.geoTargetTable(),
-                validGeom);
-        Long count = geoTargetJdbc.queryForObject(sql, Long.class);
+        Long count = geoTargetJdbc.queryForObject(
+                "SELECT COUNT(*) FROM " + spec.geoTargetTable(), Long.class);
         return count == null ? 0L : count;
     }
 }
