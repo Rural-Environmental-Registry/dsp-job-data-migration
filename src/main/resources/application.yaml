@@ -141,8 +141,10 @@ batch:
     #   commune-id-column → territory_level_3_id
     #   geometry-column → geom
     # persist-columns: extras only (same name on both destinations).
-    # AOI area and theme KPI values are calculated by the KPI migration job
-    # (see kpis below), not read from source columns.
+    # area is written on the business UPSERT. total-area-column wins when the
+    # value is filled (including zero); otherwise the geometry area is converted
+    # with kpis.area-unit-of-measurement. Theme KPIs are calculated later
+    # (see kpis below).
     # Details-panel fields stay in installation-config.json, not in this YAML.
     source-table: "public.japan_buildings"
     target-table: "dsp.area_of_interest"

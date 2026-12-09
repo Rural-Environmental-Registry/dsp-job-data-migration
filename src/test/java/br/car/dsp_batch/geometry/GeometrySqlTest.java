@@ -97,4 +97,16 @@ class GeometrySqlTest {
         );
         assertFalse(sql.contains("ST_GeomFromGeoJSON"));
     }
+
+    @Test
+    void envelopeCentroidAndAreaFromEwkb_PrefersBoundArea() {
+        String sql = GeometrySql.envelopeCentroidAndAreaFromEwkb(3);
+
+        assertTrue(sql.contains("public.ST_Envelope(g)"));
+        assertTrue(sql.contains("public.ST_Centroid(g)"));
+        assertTrue(sql.contains("COALESCE(?::numeric, ROUND(("));
+        assertTrue(sql.contains("::geography) / ?)::numeric, 3)"));
+        assertTrue(sql.contains("public.ST_GeomFromEWKB(?)"));
+        assertFalse(sql.contains("ST_GeomFromGeoJSON"));
+    }
 }

@@ -9,7 +9,8 @@ import org.springframework.batch.core.step.tasklet.Tasklet;
 import org.springframework.batch.repeat.RepeatStatus;
 
 /**
- * Calculates AOI area and theme KPI measures after layer migration.
+ * Calculates theme KPI measures after layer migration.
+ * AOI area is written during the AOI upsert.
  */
 @Slf4j
 public class KpiCalculationTasklet implements Tasklet {
@@ -25,15 +26,8 @@ public class KpiCalculationTasklet implements Tasklet {
     @Override
     public RepeatStatus execute(StepContribution contribution, ChunkContext chunkContext) {
         properties.validate();
-        log.info(
-                "Starting KPI calculation (themes={}, areaUnit={})",
-                properties.getThemeCount(),
-                properties.resolveAreaUnitOfMeasurement()
-        );
-        calculationService.calculateAndPersist(
-                properties.resolveAreaUnitOfMeasurement(),
-                properties.enabledThemes()
-        );
+        log.info("Starting theme KPI calculation (themes={})", properties.getThemeCount());
+        calculationService.calculateAndPersist(properties.enabledThemes());
         log.info("KPI calculation finished");
         return RepeatStatus.FINISHED;
     }
