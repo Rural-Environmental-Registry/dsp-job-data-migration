@@ -95,8 +95,8 @@ public class AdministrativeUnitGeoserverJobsConfig {
     public ItemReader<AdministrativeUnitDTO> adminUnitLevel1GeoserverReader(
             @Qualifier("sourceDataSource") DataSource sourceDataSource,
             @Qualifier("adminUnitLevel1TableConfig") JobTableConfig tableConfig,
-            @Value("#{stepExecutionContext['minId']}") Long minId,
-            @Value("#{stepExecutionContext['maxId']}") Long maxId) {
+            @Value("#{stepExecutionContext['minId']}") Object minId,
+            @Value("#{stepExecutionContext['maxId']}") Object maxId) {
         return jobFactory.buildReader(
                 sourceDataSource, ADMIN_UNIT_LEVEL_1_JOB, LEVEL_1_PREFIX + "GeoserverReader",
                 tableConfig, minId, maxId);
@@ -172,8 +172,8 @@ public class AdministrativeUnitGeoserverJobsConfig {
     public ItemReader<AdministrativeUnitDTO> adminUnitLevel2GeoserverReader(
             @Qualifier("sourceDataSource") DataSource sourceDataSource,
             @Qualifier("adminUnitLevel2TableConfig") JobTableConfig tableConfig,
-            @Value("#{stepExecutionContext['minId']}") Long minId,
-            @Value("#{stepExecutionContext['maxId']}") Long maxId) {
+            @Value("#{stepExecutionContext['minId']}") Object minId,
+            @Value("#{stepExecutionContext['maxId']}") Object maxId) {
         return jobFactory.buildReader(
                 sourceDataSource, ADMIN_UNIT_LEVEL_2_JOB, LEVEL_2_PREFIX + "GeoserverReader",
                 tableConfig, minId, maxId);
@@ -249,8 +249,8 @@ public class AdministrativeUnitGeoserverJobsConfig {
     public ItemReader<AdministrativeUnitDTO> adminUnitLevel3GeoserverReader(
             @Qualifier("sourceDataSource") DataSource sourceDataSource,
             @Qualifier("adminUnitLevel3TableConfig") JobTableConfig tableConfig,
-            @Value("#{stepExecutionContext['minId']}") Long minId,
-            @Value("#{stepExecutionContext['maxId']}") Long maxId) {
+            @Value("#{stepExecutionContext['minId']}") Object minId,
+            @Value("#{stepExecutionContext['maxId']}") Object maxId) {
         return jobFactory.buildReader(
                 sourceDataSource, ADMIN_UNIT_LEVEL_3_JOB, LEVEL_3_PREFIX + "GeoserverReader",
                 tableConfig, minId, maxId);

@@ -97,6 +97,56 @@ class ColumnRangePartitionerTest {
     }
 
     @Test
+    void partition_TextInclusive_ConstantColumnUsesSingleFullScan() {
+        JdbcOperations jdbc = mock(JdbcOperations.class);
+        when(jdbc.queryForObject(contains("COUNT"), eq(Long.class))).thenReturn(27L);
+        doAnswer(invocation -> {
+            String sql = invocation.getArgument(0, String.class);
+            if (sql.contains(" > ?")) {
+                return List.of();
+            }
+            return List.of("BR");
+        }).when(jdbc).query(anyString(), any(RowMapper.class), anyLong());
+
+        ColumnRangePartitioner partitioner = new ColumnRangePartitioner(
+                jdbc, "geo.unidade_federativa", "cd_pais", null, "varchar",
+                ColumnRangePartitioner.RangeBoundaryStyle.INCLUSIVE_MAX);
+
+        Map<String, ExecutionContext> partitions = partitioner.partition(12);
+
+        assertEquals(1, partitions.size());
+        assertFalse(partitions.get("partition0").containsKey(ColumnRangePartitioner.MIN_ID));
+        assertFalse(partitions.get("partition0").containsKey(ColumnRangePartitioner.MAX_ID));
+        verify(jdbc, never()).query(contains(" > ?"), any(RowMapper.class), anyString(), anyLong());
+    }
+
+    @Test
+    void partition_TextInclusive_ReadsRowIndexFromStart() {
+        JdbcOperations jdbc = mock(JdbcOperations.class);
+        when(jdbc.queryForObject(contains("COUNT"), eq(Long.class))).thenReturn(4L);
+        doAnswer(invocation -> {
+            String sql = invocation.getArgument(0, String.class);
+            if (sql.contains(" > ?")) {
+                return List.of();
+            }
+            long offset = ((Number) invocation.getArguments()[2]).longValue();
+            return List.of("uf-" + offset);
+        }).when(jdbc).query(anyString(), any(RowMapper.class), anyLong());
+
+        ColumnRangePartitioner partitioner = new ColumnRangePartitioner(
+                jdbc, "geo.municipio", "sigla_uf", null, "varchar",
+                ColumnRangePartitioner.RangeBoundaryStyle.INCLUSIVE_MAX);
+
+        Map<String, ExecutionContext> partitions = partitioner.partition(2);
+
+        assertEquals("uf-0", partitions.get("partition0").getString(ColumnRangePartitioner.MIN_ID));
+        assertEquals("uf-1", partitions.get("partition0").getString(ColumnRangePartitioner.MAX_ID));
+        assertEquals("uf-2", partitions.get("partition1").getString(ColumnRangePartitioner.MIN_ID));
+        assertEquals("uf-3", partitions.get("partition1").getString(ColumnRangePartitioner.MAX_ID));
+        verify(jdbc, never()).query(contains(" > ?"), any(RowMapper.class), anyString(), anyLong());
+    }
+
+    @Test
     void partition_TextPk_UsesKeysetChainedCuts() {
         JdbcOperations jdbc = mock(JdbcOperations.class);
         when(jdbc.queryForObject(contains("COUNT"), eq(Long.class))).thenReturn(4L);

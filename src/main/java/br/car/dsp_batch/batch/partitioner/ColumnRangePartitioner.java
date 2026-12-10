@@ -15,9 +15,13 @@ import java.util.Map;
 /**
  * Partitions a table by primary-key ranges for parallel workers.
  * <p>
- * Row-count-balanced cuts walk the PK order in ascending steps: each cut continues from the
- * previous boundary with {@code WHERE pk > ? ORDER BY pk LIMIT 1 OFFSET ?} (shallow offset),
- * instead of repeating a full-table {@code OFFSET} from row zero.
+ * Exclusive cuts (AOI and layers, unique keys) walk forward with
+ * {@code WHERE pk > ? ORDER BY pk LIMIT 1 OFFSET ?}.
+ * Inclusive cuts (admin jobs) read the value at each row index with {@code OFFSET} from the
+ * start. The partition column there is often a repeated parent key, so {@code pk > previous}
+ * would skip the rest of that value and miss the target row.
+ * A column with a single distinct value becomes one full scan: every range would be the same
+ * and every worker would read the whole table.
  * {@link RangeBoundaryStyle} controls whether {@code maxId} in the execution context is inclusive
  * (admin jobs) or an exclusive upper bound (AOI and layers).
  */
@@ -102,9 +106,15 @@ public class ColumnRangePartitioner implements Partitioner {
     }
 
     private Map<String, ExecutionContext> buildInclusiveVolumePartitionsLong(long count, int gridSize) {
-        Map<String, ExecutionContext> result = new HashMap<>();
         LongKeyIndexWalker walker = new LongKeyIndexWalker();
+        long first = walker.pkAtRowIndexFromStart(0);
+        long last = walker.pkAtRowIndexFromStart(count - 1);
+        if (first == last) {
+            log.info("Partition column '{}' is constant ({}); using a single full scan.", column, first);
+            return singlePartitionWithoutRange();
+        }
 
+        Map<String, ExecutionContext> result = new HashMap<>();
         for (int i = 0; i < gridSize; i++) {
             long startOffset = i * count / gridSize;
             long endOffset = (i + 1L) * count / gridSize - 1;
@@ -153,6 +163,9 @@ public class ColumnRangePartitioner implements Partitioner {
         if (count == 0) {
             return singlePartitionWithoutRange();
         }
+        if (boundaryStyle == RangeBoundaryStyle.INCLUSIVE_MAX) {
+            return buildInclusiveVolumePartitionsText(count, gridSize);
+        }
 
         List<String> cuts = volumeCutPrimaryKeysText(count, gridSize);
 
@@ -168,6 +181,37 @@ public class ColumnRangePartitioner implements Partitioner {
             result.put("partition" + i, ctx);
             log.info("Created text partition {}: minId={}, maxId={} (exclusive)",
                     i, ctx.get(MIN_ID), ctx.get(MAX_ID));
+        }
+        return result;
+    }
+
+    private Map<String, ExecutionContext> buildInclusiveVolumePartitionsText(long count, int gridSize) {
+        TextKeyIndexWalker walker = new TextKeyIndexWalker();
+        String first = walker.pkAtRowIndexFromStart(0);
+        String last = walker.pkAtRowIndexFromStart(count - 1);
+        if (first.equals(last)) {
+            log.info("Partition column '{}' is constant ({}); using a single full scan.", column, first);
+            return singlePartitionWithoutRange();
+        }
+
+        log.info("Partitioning column '{}' (udt={}) with {} rows into {} partitions.",
+                column, primaryKeyUdtName, count, gridSize);
+
+        Map<String, ExecutionContext> result = new HashMap<>();
+        for (int i = 0; i < gridSize; i++) {
+            long startOffset = i * count / gridSize;
+            long endOffset = (i + 1L) * count / gridSize - 1;
+            if (startOffset > endOffset) {
+                continue;
+            }
+
+            String min = walker.pkAtRowIndexFromStart(startOffset);
+            String max = walker.pkAtRowIndexFromStart(endOffset);
+            ExecutionContext value = new ExecutionContext();
+            value.putString(MIN_ID, min);
+            value.putString(MAX_ID, max);
+            result.put("partition" + i, value);
+            log.info("Created partition {}: minId={}, maxId={}", i, min, max);
         }
         return result;
     }
@@ -297,6 +341,10 @@ public class ColumnRangePartitioner implements Partitioner {
             lastPk = queryTextAtIndex(lastPk, currentRowIndex, targetIndex);
             currentRowIndex = targetIndex;
             return lastPk;
+        }
+
+        String pkAtRowIndexFromStart(long targetIndex) {
+            return queryTextFromStart(targetIndex);
         }
 
         private String queryTextAtIndex(String afterPk, long fromIndex, long targetIndex) {

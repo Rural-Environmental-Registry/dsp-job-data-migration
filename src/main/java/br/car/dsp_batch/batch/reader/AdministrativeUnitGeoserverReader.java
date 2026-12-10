@@ -7,8 +7,7 @@ import br.car.dsp_batch.sync.WatermarkSql;
 import br.car.dsp_batch.temporal.CommonTemporalHandler;
 import br.car.dsp_batch.temporal.TemporalColumnSpecs;
 import br.car.dsp_batch.temporal.TemporalTypeClassifier;
-import br.car.dsp_batch.temporal.TemporalColumnSpecs;
-import br.car.dsp_batch.temporal.WatermarkTemporalBridge;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.batch.item.database.Order;
 import org.springframework.batch.item.database.PagingQueryProvider;
 import org.springframework.batch.item.database.support.PostgresPagingQueryProvider;
@@ -28,7 +27,10 @@ import java.util.Map;
 
 /**
  * Generic paging reader driven by {@link JobTableConfig}.
+ * Inclusive bounds are numeric ({@code CAST(column AS BIGINT)}) or text, matching the
+ * partition column. A partition without bounds scans the whole filtered table.
  */
+@Slf4j
 public class AdministrativeUnitGeoserverReader
         extends AbstractPartitionedPagingItemReader<AdministrativeUnitDTO> {
 
@@ -42,23 +44,62 @@ public class AdministrativeUnitGeoserverReader
     }
 
     public AdministrativeUnitGeoserverReader(DataSource dataSource,
-                                             Long minId,
-                                             Long maxId,
+                                             Object minId,
+                                             Object maxId,
                                              int pageSize,
                                              JobTableConfig tableConfig,
                                              Instant watermark,
                                              TemporalColumnSpecs temporalColumns,
                                              String readerName) {
-        super(dataSource, minId, maxId, pageSize);
+        super(dataSource, pageSize);
         this.setName(readerName);
         boolean useIdRange = minId != null && maxId != null;
+        boolean integerBounds = useIdRange && isIntegerBound(minId) && isIntegerBound(maxId);
+        if (useIdRange) {
+            Map<String, Object> parameterValues = new HashMap<>();
+            if (integerBounds) {
+                parameterValues.put("minId", toLong(minId));
+                parameterValues.put("maxId", toLong(maxId));
+                log.info("Configuring reader with inclusive ID range: {}-{}", minId, maxId);
+            } else {
+                parameterValues.put("minId", minId.toString());
+                parameterValues.put("maxId", maxId.toString());
+                log.info("Configuring reader with inclusive text range: {}-{}", minId, maxId);
+            }
+            this.setParameterValues(parameterValues);
+        } else {
+            log.info("Configuring reader without an ID range (full partition scan).");
+        }
         this.setQueryProvider(createQueryProvider(
-                tableConfig, useIdRange, watermark, temporalColumns));
+                tableConfig, useIdRange, integerBounds, watermark, temporalColumns));
         this.setRowMapper(new AdministrativeUnitRowMapper(tableConfig));
+    }
+
+    private static boolean isIntegerBound(Object value) {
+        if (value instanceof Number) {
+            return true;
+        }
+        if (value == null) {
+            return false;
+        }
+        try {
+            Long.parseLong(value.toString().trim());
+            return true;
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+    }
+
+    private static long toLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        return Long.parseLong(value.toString().trim());
     }
 
     private PagingQueryProvider createQueryProvider(JobTableConfig tableConfig,
                                                     boolean useIdRange,
+                                                    boolean integerBounds,
                                                     Instant watermark,
                                                     TemporalColumnSpecs temporalColumns) {
         String partitionColumn = tableConfig.getPartitionColumn();
@@ -114,11 +155,15 @@ public class AdministrativeUnitGeoserverReader
         }
 
         if (useIdRange) {
-            // CAST handles VARCHAR columns containing numeric values (e.g., cd_uf);
-            // minId/maxId are Long values.
-            String numericPartitionColumn = "CAST(" + partitionColumn + " AS BIGINT)";
-            where.append(" AND ").append(numericPartitionColumn).append(" >= :minId")
-                    .append(" AND ").append(numericPartitionColumn).append(" <= :maxId");
+            if (integerBounds) {
+                // CAST handles VARCHAR columns containing numeric values (e.g., cd_uf).
+                String numericPartitionColumn = "CAST(" + partitionColumn + " AS BIGINT)";
+                where.append(" AND ").append(numericPartitionColumn).append(" >= :minId")
+                        .append(" AND ").append(numericPartitionColumn).append(" <= :maxId");
+            } else {
+                where.append(" AND ").append(partitionColumn).append(" >= :minId")
+                        .append(" AND ").append(partitionColumn).append(" <= :maxId");
+            }
         }
 
         queryProvider.setWhereClause(where.toString());
