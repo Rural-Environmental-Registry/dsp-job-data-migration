@@ -215,6 +215,7 @@ execution-jobs:
   area-of-interest-geoserver-job: true
   layer-jobs: true
   kpi-job: true
+  reconciliation-jobs: false
 
 logging:
   level:
