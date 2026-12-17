@@ -1,80 +1,103 @@
 package br.car.dsp_batch.reconciliation;
 
 import br.car.dsp_batch.geometry.GeometrySql;
+import br.car.dsp_batch.sync.AffectedExtent;
 import br.car.dsp_batch.sync.WatermarkTableSpec;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.sql.Array;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 /**
- * Keyset pagination over one hash bucket of geo-target rows with valid geometry.
+ * Keyset pages of geo-target primary keys, plus one extent for ids that will be deleted.
+ * Destination primary keys are varchar, so the page compares the column as stored.
  */
 public class GeoTargetOrphanBatchReader {
 
-    public record TargetRow(Object rawId, String bbox) {
-    }
-
     private final JdbcTemplate geoTargetJdbc;
     private final WatermarkTableSpec spec;
-    private final Integer hashBucket;
-    private final Integer hashGridSize;
+    private final String rangeEndInclusive;
 
     public GeoTargetOrphanBatchReader(JdbcTemplate geoTargetJdbc,
                                       WatermarkTableSpec spec,
-                                      Integer hashBucket,
-                                      Integer hashGridSize) {
+                                      String rangeEndInclusive) {
         this.geoTargetJdbc = geoTargetJdbc;
         this.spec = spec;
-        this.hashBucket = hashBucket;
-        this.hashGridSize = hashGridSize;
+        this.rangeEndInclusive = rangeEndInclusive;
     }
 
-    public List<TargetRow> fetchNextBatch(Object lastRawKey, int limit) {
+    public List<String> fetchNextBatch(String lastExclusiveKey, int limit) {
         String pk = spec.geoTargetPrimaryKey();
-        String geom = spec.geoTargetGeometryColumn();
         String table = spec.geoTargetTable();
-        int srid = spec.srid();
-        String validGeomFilter = GeometrySql.validNonEmptyPredicate(geom);
-        String geom2d = GeometrySql.force2d(geom);
-
-        StringBuilder partitionFilter = new StringBuilder();
+        // Text compare: geo-target PK may be bigint (territory) or varchar (AOI) after migration.
+        String pkText = "CAST(" + pk + " AS text)";
+        StringBuilder sql = new StringBuilder("SELECT ").append(pk)
+                .append(" FROM ").append(table)
+                .append(" WHERE 1=1");
         List<Object> params = new ArrayList<>();
-        if (hashBucket != null && hashGridSize != null) {
-            partitionFilter.append(" AND mod(abs(hashtext(").append(pk).append("::text)), ?) = ?");
-            params.add(hashGridSize);
-            params.add(hashBucket);
+        if (lastExclusiveKey != null) {
+            sql.append(" AND ").append(pkText).append(" > ?");
+            params.add(lastExclusiveKey);
         }
-        if (lastRawKey != null) {
-            partitionFilter.append(" AND ").append(pk).append("::text > ?");
-            params.add(lastRawKey.toString());
+        if (rangeEndInclusive != null) {
+            sql.append(" AND ").append(pkText).append(" <= ?");
+            params.add(rangeEndInclusive);
         }
-
-        String innerSelect = String.format(
-                "SELECT %s AS raw_pk, %s::text AS pk_text, "
-                        + "ST_Transform(ST_Envelope(ST_SetSRID(%s, %d)), 3857) AS env3857 "
-                        + "FROM %s WHERE %s%s",
-                pk, pk, geom2d, srid, table, validGeomFilter, partitionFilter);
-
-        String sql = String.format(
-                "SELECT raw_pk, "
-                        + "ST_XMin(env3857) AS minx, ST_YMin(env3857) AS miny, "
-                        + "ST_XMax(env3857) AS maxx, ST_YMax(env3857) AS maxy "
-                        + "FROM (%s) inner_q ORDER BY pk_text LIMIT ?",
-                innerSelect);
-
+        sql.append(" ORDER BY ").append(pk).append(" LIMIT ?");
         params.add(limit);
 
-        List<TargetRow> rows = new ArrayList<>();
-        geoTargetJdbc.query(sql, rs -> {
-            Object rawId = rs.getObject("raw_pk");
-            String bbox = OrphanReconciliationService.formatBbox(
-                    rs.getDouble("minx"),
-                    rs.getDouble("miny"),
-                    rs.getDouble("maxx"),
-                    rs.getDouble("maxy"));
-            rows.add(new TargetRow(rawId, bbox));
+        List<String> ids = new ArrayList<>();
+        geoTargetJdbc.query(sql.toString(), rs -> {
+            String id = rs.getString(1);
+            if (id == null) {
+                throw new IllegalStateException("Null PK on " + table);
+            }
+            ids.add(id);
         }, params.toArray());
-        return rows;
+        return ids;
+    }
+
+    /**
+     * @return one EPSG:3857 extent covering the given ids, or null when none have a geometry
+     */
+    public String fetchExtent(Collection<String> rawIds) {
+        if (rawIds == null || rawIds.isEmpty()) {
+            return null;
+        }
+        String sql = extentSql(spec);
+        Object[] values = rawIds.toArray();
+        return geoTargetJdbc.execute((ConnectionCallback<String>) connection -> {
+            Array array = connection.createArrayOf("varchar", values);
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                ReconciliationPrimaryKeySql.disableServerPrepare(statement);
+                statement.setArray(1, array);
+                try (ResultSet rs = statement.executeQuery()) {
+                    if (!rs.next()) {
+                        return null;
+                    }
+                    double minX = rs.getDouble(1);
+                    if (rs.wasNull()) {
+                        return null;
+                    }
+                    return AffectedExtent.format(minX, rs.getDouble(2), rs.getDouble(3), rs.getDouble(4));
+                }
+            } finally {
+                array.free();
+            }
+        });
+    }
+
+    static String extentSql(WatermarkTableSpec spec) {
+        String pk = spec.geoTargetPrimaryKey();
+        String geom3857 = GeometrySql.inWebMercator(spec.geoTargetGeometryColumn(), spec.srid());
+        return "SELECT ST_XMin(ext), ST_YMin(ext), ST_XMax(ext), ST_YMax(ext) "
+                + "FROM (SELECT ST_Extent(" + geom3857 + ") AS ext "
+                + "FROM " + spec.geoTargetTable()
+                + " WHERE CAST(" + pk + " AS text) = ANY(?)) agg";
     }
 }

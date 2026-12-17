@@ -8,7 +8,7 @@ import java.math.RoundingMode;
  */
 public final class AreaUnitConverter {
 
-    private static final int SCALE = 3;
+    public static final int SCALE = 3;
 
     private AreaUnitConverter() {
     }
@@ -21,7 +21,7 @@ public final class AreaUnitConverter {
         return squareMetres.divide(factor, SCALE, RoundingMode.HALF_UP);
     }
 
-    private static BigDecimal factorFor(String unitOfMeasurement) {
+    public static BigDecimal factorFor(String unitOfMeasurement) {
         if (unitOfMeasurement == null || unitOfMeasurement.isBlank()) {
             return BigDecimal.ONE;
         }

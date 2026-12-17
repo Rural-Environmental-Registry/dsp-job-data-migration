@@ -1,6 +1,8 @@
 package br.car.dsp_batch.layer.config;
 
 import br.car.dsp_batch.batch.config.ParallelizationConfig;
+import br.car.dsp_batch.batch.partitioner.SourcePrimaryKeyCatalog;
+import br.car.dsp_batch.batch.reader.PartitionStepContextSupport;
 import br.car.dsp_batch.layer.metadata.LayerMetadataRegistry;
 import br.car.dsp_batch.layer.reader.LayerFeatureReader;
 import br.car.dsp_batch.layer.service.LayerFeaturePersistenceService;
@@ -27,18 +29,23 @@ public class LayerStepComponentsConfig {
             @Qualifier("sourceDataSource") DataSource sourceDataSource,
             @Value("#{jobExecutionContext['layerKey']}") String layerKey,
             @Value("#{jobExecutionContext['layerJobName']}") String layerJobName,
-            @Value("#{stepExecutionContext['minId']}") Long minId,
-            @Value("#{stepExecutionContext['maxId']}") Long maxId,
+            @Value("#{stepExecutionContext['minId']}") Object minId,
+            @Value("#{stepExecutionContext['maxId']}") Object maxId,
             LayerMetadataRegistry registry,
             ParallelizationConfig parallelizationConfig,
             SyncStateRepository syncStateRepository) {
         var metadata = registry.getRequired(layerKey);
         int pageSize = parallelizationConfig.getJobSettings(layerJobName).getPageSize();
         Instant watermark = syncStateRepository.findWatermark(layerKey).orElse(null);
-        return new LayerFeatureReader(
-                sourceDataSource,
+        String pkUdt = SourcePrimaryKeyCatalog.primaryKeyUdtFromColumns(
+                metadata.columns(), metadata.primaryKeyColumn());
+        var partitionRange = PartitionStepContextSupport.readSemiOpenRange(
                 minId,
                 maxId,
+                SourcePrimaryKeyCatalog.isIntegerLikePkUdt(pkUdt));
+        return new LayerFeatureReader(
+                sourceDataSource,
+                partitionRange,
                 pageSize,
                 metadata,
                 watermark,

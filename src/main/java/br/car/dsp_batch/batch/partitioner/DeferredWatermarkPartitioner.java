@@ -3,6 +3,7 @@ package br.car.dsp_batch.batch.partitioner;
 import br.car.dsp_batch.batch.config.JobTableConfig;
 import br.car.dsp_batch.sync.SyncStateRepository;
 import br.car.dsp_batch.sync.WatermarkPartitionSupport;
+import br.car.dsp_batch.batch.partitioner.SourcePrimaryKeyCatalog;
 import br.car.dsp_batch.temporal.BatchTemporalProperties;
 import br.car.dsp_batch.temporal.TemporalSchemaSupport;
 import org.springframework.batch.core.partition.support.Partitioner;
@@ -54,11 +55,17 @@ public class DeferredWatermarkPartitioner implements Partitioner {
                 temporalColumns.updatedAtColumn(),
                 watermark
         );
+        String partitionColumnUdt = SourcePrimaryKeyCatalog.requireSourcePkUdt(
+                new JdbcTemplate(sourceDataSource),
+                tableConfig.getSourceTable(),
+                tableConfig.getPartitionColumn());
         Partitioner delegate = WatermarkPartitionSupport.columnRangePartitioner(
                 sourceDataSource,
                 tableConfig.getSourceTable(),
                 tableConfig.getPartitionColumn(),
-                whereClause
+                whereClause,
+                partitionColumnUdt,
+                ColumnRangePartitioner.RangeBoundaryStyle.INCLUSIVE_MAX
         );
         return delegate.partition(gridSize);
     }

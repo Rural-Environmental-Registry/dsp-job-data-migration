@@ -178,8 +178,8 @@ public class AdministrativeUnitGeoserverJobFactory {
                                                          String jobName,
                                                          String readerName,
                                                          JobTableConfig tableConfig,
-                                                         Long minId,
-                                                         Long maxId) {
+                                                         Object minId,
+                                                         Object maxId) {
         ParallelizationConfig.ParallelizationSettings settings =
                 parallelizationConfig.getJobSettings(jobName);
         Instant watermark = syncStateRepository
