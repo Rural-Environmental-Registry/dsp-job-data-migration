@@ -6,6 +6,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,9 +21,18 @@ class AreaOfInterestConfigTest {
     }
 
     @Test
-    void validate_AcceptsBusinessOnlyPersistColumns() {
+    void validate_AcceptsMissingTerritoryLevel3Column() {
         AreaOfInterestConfig config = baseConfig();
-        config.setBusinessOnlyPersistColumns(List.of("theme_1", "theme_2"));
+        config.setTerritoryLevel3Column(null);
+
+        assertDoesNotThrow(config::validate);
+        assertFalse(config.usesSourceTerritoryLevel3Column());
+    }
+
+    @Test
+    void validate_AcceptsMissingTotalAreaColumn() {
+        AreaOfInterestConfig config = baseConfig();
+        config.setTotalAreaColumn(null);
 
         assertDoesNotThrow(config::validate);
     }
@@ -37,19 +47,9 @@ class AreaOfInterestConfigTest {
     }
 
     @Test
-    void validate_RejectsDuplicateBetweenAdditionalAndBusinessOnlyLists() {
+    void validate_RejectsCanonicalTargetNameInAdditionalColumns() {
         AreaOfInterestConfig config = baseConfig();
-        config.setAdditionalColumns(List.of("category"));
-        config.setBusinessOnlyPersistColumns(List.of("category"));
-
-        IllegalStateException ex = assertThrows(IllegalStateException.class, config::validate);
-        assertTrue(ex.getMessage().contains("category"));
-    }
-
-    @Test
-    void validate_RejectsCanonicalTargetNameInBusinessOnlyPersistColumns() {
-        AreaOfInterestConfig config = baseConfig();
-        config.setBusinessOnlyPersistColumns(List.of("theme_1", "area"));
+        config.setAdditionalColumns(List.of("area"));
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, config::validate);
         assertTrue(ex.getMessage().contains("area"));
