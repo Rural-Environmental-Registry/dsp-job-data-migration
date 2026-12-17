@@ -93,6 +93,22 @@ public final class GeometrySql {
                 + geomFromEwkbParam() + " AS g) ewkb";
     }
 
+    /**
+     * Envelope, centroid and area from one EWKB bind.
+     * Area is {@code COALESCE(?::numeric, ROUND((geodesic m² / ?)::numeric, scale))}:
+     * the source value wins when bound, otherwise the geometry area is converted by the unit factor.
+     * Bind order after attribute placeholders: source area (or null), unit factor, EWKB.
+     */
+    public static String envelopeCentroidAndAreaFromEwkb(int areaScale) {
+        if (areaScale < 0) {
+            throw new IllegalArgumentException("area scale must be >= 0");
+        }
+        String squareMetres = areaGeographySquareMetres("g");
+        return "public.ST_Envelope(g), public.ST_Centroid(g), COALESCE(?::numeric, ROUND(("
+                + squareMetres + " / ?)::numeric, " + areaScale + ")) FROM (SELECT "
+                + geomFromEwkbParam() + " AS g) ewkb";
+    }
+
     private static void requireGeometryExpression(String geometryExpression) {
         if (geometryExpression == null || geometryExpression.isBlank()) {
             throw new IllegalArgumentException("geometry expression must not be blank");
